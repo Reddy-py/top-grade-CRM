@@ -6,14 +6,20 @@ services:
     buildCommand: npm ci && npm run build
     startCommand: node dist/index.js
     healthCheckPath: /api/health
-    plan: free # Note: Free instance is fine for demo; go-live requires an always-on paid instance for the email scheduler
+    plan: starter # Always-on paid instance required in production so scheduled emails and cron ticks never sleep
     envVars:
       - key: NODE_ENV
         value: production
       - key: PORT
-        value: 10000
+        value: 5000
       - key: SIMULATE_EMAILS
-        value: "true" # Demo backend requirement: no real emails sent until approved
+        value: "false" # Production must dispatch real emails; set to "true" only for isolated dry-run testing
+      - key: INTERNAL_TICK_SECRET
+        sync: false # Set a strong random secret in Render dashboard for POST /api/internal/tick
+      - key: GMAIL_USER
+        sync: false # Set sender Gmail account in Render dashboard
+      - key: GMAIL_APP_PASSWORD
+        sync: false # Set Gmail app password in Render dashboard
       - key: FRONTEND_URL
         value: https://topgrade-vert.vercel.app
       - key: CORS_ORIGIN
