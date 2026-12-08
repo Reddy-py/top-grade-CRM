@@ -13,21 +13,37 @@ ALTER TABLE public.courses
   ADD COLUMN IF NOT EXISTS grade_levels TEXT[] DEFAULT '{}'::TEXT[];
 
 -- Backfill grade_levels from course_material->'grade_eligibility' JSON array when empty
-UPDATE public.courses
-SET grade_levels = ARRAY(
-  SELECT jsonb_array_elements_text((course_material::jsonb)->'grade_eligibility')
-)
-WHERE (grade_levels IS NULL OR array_length(grade_levels, 1) IS NULL)
-  AND course_material IS NOT NULL
-  AND course_material::text ~ '^\s*\{'
-  AND jsonb_typeof((course_material::jsonb)->'grade_eligibility') = 'array';
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'courses' AND column_name = 'course_material'
+  ) THEN
+    EXECUTE $sql$
+      UPDATE public.courses
+      SET grade_levels = ARRAY(
+        SELECT jsonb_array_elements_text((course_material::jsonb)->'grade_eligibility')
+      )
+      WHERE (grade_levels IS NULL OR array_length(grade_levels, 1) IS NULL)
+        AND course_material IS NOT NULL
+        AND course_material::text ~ '^\s*\{'
+        AND jsonb_typeof((course_material::jsonb)->'grade_eligibility') = 'array';
+    $sql$;
+  END IF;
 
--- Backfill grade_levels from age_group when still empty and age_group is set
-UPDATE public.courses
-SET grade_levels = string_to_array(regexp_replace(age_group, '\s*,\s*', ',', 'g'), ',')
-WHERE (grade_levels IS NULL OR array_length(grade_levels, 1) IS NULL)
-  AND age_group IS NOT NULL
-  AND btrim(age_group) <> '';
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'courses' AND column_name = 'age_group'
+  ) THEN
+    EXECUTE $sql$
+      UPDATE public.courses
+      SET grade_levels = string_to_array(regexp_replace(age_group, '\s*,\s*', ',', 'g'), ',')
+      WHERE (grade_levels IS NULL OR array_length(grade_levels, 1) IS NULL)
+        AND age_group IS NOT NULL
+        AND btrim(age_group) <> '';
+    $sql$;
+  END IF;
+END $$;
 
 -- 2. Ensure course_enrollment_requests table exists & supports course-level requests (slot_id nullable)
 CREATE TABLE IF NOT EXISTS public.course_enrollment_requests (
@@ -79,19 +95,81 @@ BEGIN
     WHERE table_schema = 'public' AND table_name = 'institute_settings'
   ) THEN
     ALTER TABLE public.institute_settings
-      ALTER COLUMN support_email SET DEFAULT 'tglbiz101@gmail.com';
+      ADD COLUMN IF NOT EXISTS support_email TEXT NOT NULL DEFAULT 'tglbiz101@gmail.com';
 
-    UPDATE public.institute_settings
-    SET support_email = 'tglbiz101@gmail.com'
-    WHERE support_email IS NULL
-       OR LOWER(support_email) IN (
-         'admin@topgrade.edu',
-         'admin@topgradelearning.com',
-         'support@topgradelearning.com',
-         'support@topgrade.edu',
-         'billing@topgradelearning.com',
-         'billing@topgrade.org',
-         'accounts@topgradelearning.com'
-       );
+    IF EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'institute_settings' AND column_name = 'support_email'
+    ) THEN
+      EXECUTE $sql$
+        ALTER TABLE public.institute_settings
+          ALTER COLUMN support_email SET DEFAULT 'tglbiz101@gmail.com';
+      $sql$;
+
+      EXECUTE $sql$
+        UPDATE public.institute_settings
+        SET support_email = 'tglbiz101@gmail.com'
+        WHERE support_email IS NULL
+           OR btrim(support_email) = ''
+           OR LOWER(support_email) IN (
+             'admin@topgrade.edu',
+             'admin@topgradelearning.com',
+             'support@topgradelearning.com',
+             'support@topgrade.edu',
+             'billing@topgradelearning.com',
+             'billing@topgrade.org',
+             'accounts@topgradelearning.com'
+           );
+      $sql$;
+    END IF;
+
+    IF EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'institute_settings' AND column_name = 'zelle_email'
+    ) THEN
+      EXECUTE $sql$
+        UPDATE public.institute_settings
+        SET zelle_email = 'tglbiz101@gmail.com'
+        WHERE LOWER(COALESCE(zelle_email, '')) IN (
+          'admin@topgrade.edu',
+          'admin@topgradelearning.com',
+          'support@topgradelearning.com',
+          'support@topgrade.edu',
+          'billing@topgradelearning.com',
+          'billing@topgrade.org',
+          'accounts@topgradelearning.com'
+        );
+      $sql$;
+    END IF;
+
+    IF EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'institute_settings' AND column_name = 'admin_notification_emails'
+    ) THEN
+      EXECUTE $sql$
+        ALTER TABLE public.institute_settings
+          ALTER COLUMN admin_notification_emails SET DEFAULT ARRAY['tglbiz101@gmail.com'];
+      $sql$;
+
+      EXECUTE $sql$
+        UPDATE public.institute_settings
+        SET admin_notification_emails = ARRAY['tglbiz101@gmail.com']
+        WHERE admin_notification_emails IS NULL
+           OR cardinality(admin_notification_emails) = 0
+           OR EXISTS (
+             SELECT 1
+             FROM unnest(admin_notification_emails) AS elem
+             WHERE LOWER(elem) IN (
+               'admin@topgrade.edu',
+               'admin@topgradelearning.com',
+               'support@topgradelearning.com',
+               'support@topgrade.edu',
+               'billing@topgradelearning.com',
+               'billing@topgrade.org',
+               'accounts@topgradelearning.com'
+             )
+           );
+      $sql$;
+    END IF;
   END IF;
 END $$;
