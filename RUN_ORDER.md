@@ -6,7 +6,7 @@ This document specifies the exact migrations and their definitive execution orde
 
 ## Complete Migration Run Order (Fresh Database & Reset Order)
 
-For a fresh Supabase database or a schema reset (`npm run reset:supabase`), execute all 17 migrations in the exact numerical/chronological order below:
+For a fresh Supabase database or a schema reset (`npm run reset:supabase`), execute all **31 forward migrations** in the exact chronological order below (skipping `*_rollback.sql` files unless reverting a migration):
 
 1. `supabase/migrations/20260812_rbac_setup.sql`
    - Baseline RBAC setup: core roles, permissions, initial profiles, students, teachers, courses, attendance, fees, teacher assignments.
@@ -50,18 +50,32 @@ For a fresh Supabase database or a schema reset (`npm run reset:supabase`), exec
     - Dual payment methods: Stripe hosted card checkout and Zelle reconciliation.
 21. `supabase/migrations/20261026_task17_final_role_rules_schedules_security.sql`
     - TASK 17 Database Guarantees: Unique lower(email) index on profiles, student_parents table, sibling uniqueness trigger, institute_settings self_enrollment_mode, course fee structure audit, and server-side user_sessions.
-22. `supabase/migrations/20261114_task19_single_source_of_truth.sql`
+22. `supabase/migrations/20261112_attendance_functions.sql`
+    - Attendance RPC and helper functions for atomic roll-call recording.
+23. `supabase/migrations/20261112_cancellation_functions.sql`
+    - Slot and session cancellation helper functions (0 token deductions on cancellation).
+24. `supabase/migrations/20261112_unified_token_architecture.sql`
+    - Unified token wallet, ledger, and order constraints for 1 token = 1 hour accounting.
+25. `supabase/migrations/20261114_task19_single_source_of_truth.sql`
     - TASK 19 Single Source of Truth: Canonical `schedules`, `student_enrollments`, `token_wallets`, `token_ledger`, and `attendance`. Drops deprecated duplicate tables (`schedule_slots`, `schedule_students`, `bookings`, `hour_wallets`, `hour_ledger`). Adds `domain_events` transactional outbox table and `reconcile_token_ledger()` verification function. (Rollback: `20261114_task19_single_source_of_truth_rollback.sql`).
-23. `supabase/migrations/20261119_task21_client_fixes_fees_zelle.sql`
+26. `supabase/migrations/20261119_task21_client_fixes_fees_zelle.sql`
     - TASK 21 Client Meeting Fixes, Fee Dues with Automatic Reminders, and Zelle Payments: Deployment parity tables (`courses.updated_at`, `schedules`, `daily_job_claims`, `student_enrollments.starts_on`), duplicate guarantees (`profiles.lower(email)` and `student_parents`), 1-to-1 `student_exam_dates`, and `fee_dues` with `fee_due_claims` and Zelle configuration in `institute_settings`. (Rollback: `20261119_task21_client_fixes_fees_zelle_rollback.sql`).
-24. `supabase/migrations/20261120_task22_automated_zelle_and_admissions.sql`
+27. `supabase/migrations/20261120_task22_automated_zelle_and_admissions.sql`
     - TASK 22 Automated Zelle payments, low-hours & payment reminders, admissions automations, one payable object (`payment_requests`), `payer_aliases`, `bank_transactions`, `automation_previews`, `automation_claims`, `low_hours_crossings`, `trial_bookings`, and `waitlist_entries`. (Rollback: `20261120_task22_automated_zelle_and_admissions_rollback.sql`).
+28. `supabase/migrations/20261123_token_wallets_and_apply_fix.sql`
+    - Token wallet & `token_apply` concurrency/balance synchronization fixes.
+29. `supabase/migrations/20261126_default_one_dollar_continuous_courses.sql`
+    - Defaults course `hourly_rate` to `$1.00/hr` (1 token = $1/hr) and `duration` to `'Continuous (No End Date)'`; backfills `token_wallets` from `token_ledger`.
+30. `supabase/migrations/20261126_exact_36_courses_and_parents.sql`
+    - Seeds/reconciles the canonical 36 courses (`TGC###`) and `public.parents` directory records (`TGP###`) with `student_course_balance` view compatibility.
+31. `supabase/migrations/20261126_sequential_ids_and_cleanup.sql`
+    - Drops `campaigns`, `*_legacy*`, `attendance_logs`, and `schedule_students`; purges synthetic dummy student rows; normalizes sequential IDs (`TGST001`, `TGT001`, `TGC001`, `TGSC001`).
 
 ---
 
 ## Verification Check Query
 
-To verify that all tables and columns are properly configured after running all 18 migrations:
+To verify that all tables and columns are properly configured after running all 31 forward migrations:
 
 ```sql
 SELECT

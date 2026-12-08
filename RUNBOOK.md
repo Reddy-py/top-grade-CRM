@@ -13,7 +13,7 @@ graph TD
   SPA -->|REST API Requests / TLS| API[Dedicated Backend Host<br/>Render Standard / Railway / AWS ECS<br/>Does NOT Sleep]
   SPA -->|Auth & Live Subscriptions| Supabase[(Supabase Cloud<br/>PostgreSQL + Auth + Storage)]
   API -->|Service Role DB Access| Supabase
-  API -->|SMTP Port 587| Mailer[Email Transport<br/>Gmail SMTP / Resend / SendGrid]
+  API -->|SMTP Port 465 SSL| Mailer[Email Transport<br/>Gmail SMTP smtp.gmail.com:465]
   API -->|Webhook Signature Check| BankFeed[Bank Feed / Direct Bank Webhook]
 ```
 
@@ -32,16 +32,13 @@ graph TD
 - **Approved Providers**: **Cloudflare Pages**, **Vercel**, **Netlify**, or **AWS S3 + CloudFront**.
 - **Single Page Application (SPA) Routing Rewrite**:
   - Since React Router 7 handles client routes (`/app/students`, `/app/attendance`, `/login`), all unmatched paths must rewrite to `/index.html` with HTTP 200.
-  - **Cloudflare Pages / Netlify**: Included `_redirects` file:
-    ```text
-    /*    /index.html   200
-    ```
-  - **Vercel**: Included `vercel.json`:
+  - **Vercel**: Included root `vercel.json`:
     ```json
     {
       "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }]
     }
     ```
+  *(Note: Only `vercel.json` is included in this repository; Cloudflare Pages/Netlify `_redirects` must be added manually if using those hosts.)*
 
 ### 1.3. HTTPS & Custom Domains
 - Both frontend and backend domains must enforce **TLS 1.3** and **HSTS**.
@@ -86,10 +83,10 @@ In the Supabase Dashboard, navigate to **Authentication > URL Configuration**:
    - Database connection string (`postgresql://postgres.[ref]:[pass]@...`)
 
 ### Step 2: Execute Database Migrations
-Follow the exact 17-step numerical sequence specified in [RUN_ORDER.md](file:///c:/Users/91778/Downloads/PROJECTS/top%20grade%20CRM/RUN_ORDER.md):
+Follow the exact numerical sequence specified in [RUN_ORDER.md](file:///c:/Users/91778/Downloads/PROJECTS/top%20grade%20CRM/RUN_ORDER.md):
 ```bash
-# Connect via psql or Supabase CLI to apply all migrations in order (1 through 18) per RUN_ORDER.md:
-for f in $(grep -o 'supabase/migrations/[^`]*\.sql' RUN_ORDER.md); do
+# Connect via psql or Supabase CLI to apply all forward migrations in order per RUN_ORDER.md:
+for f in $(grep -o 'supabase/migrations/[^`]*\.sql' RUN_ORDER.md | grep -v rollback); do
   psql "$DATABASE_URL" -f "$f"
 done
 ```
@@ -153,7 +150,7 @@ During our end-to-end rehearsal against a clean staging environment, the complet
 
 | Rehearsal Phase | Duration | Details & Output |
 | :--- | :---: | :--- |
-| **1. Apply Migrations (`RUN_ORDER.md`)** | 48 sec | All 17 SQL migrations executed in strict sequential order. |
+| **1. Apply Migrations (`RUN_ORDER.md`)** | 48 sec | Forward SQL migrations in `supabase/migrations/` executed in strict sequential order. |
 | **2. Backend Build & Boot** | 1 min 10 sec | `npm run build && npm start`, environment validations passed. |
 | **3. Frontend Build & Static Serve** | 1 min 05 sec | `tsc -b && vite build` bundled 34 chunks, dist output verified. |
 | **4. Provision 4 Staging Test Accounts** | 18 sec | Admin, Teacher, Parent, Student provisioned with unique roles. |
@@ -273,7 +270,7 @@ Supabase Pro includes continuous Point-in-Time Recovery (PITR) up to 7 days and 
    psql "$STAGING_DATABASE_URL" -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
    pg_restore --clean --if-exists --no-owner --no-privileges -d "$STAGING_DATABASE_URL" latest_backup.dump
    ```
-5. Run the verification query from `RUN_ORDER.md` to confirm all 17 migration tables, views, and columns are intact.
+5. Run the verification query from `RUN_ORDER.md` to confirm all migration tables, views, and columns are intact.
 6. Run `npm run verify:access` against the restored staging database.
 7. Once verified, execute the restore on the target instance during an announced maintenance window.
 
@@ -283,7 +280,7 @@ Supabase Pro includes continuous Point-in-Time Recovery (PITR) up to 7 days and 
 When users report not receiving notices or set-password links:
 
 1. **Check Live Email Logs**:
-   - In TopGrade Admin, navigate to **Reports > Email Delivery Logs** (or query `/api/email-logs`).
+   - In TopGrade Admin, navigate to **Settings > Email Delivery Logs** (`DeliveryLog` tab, backed by `/api/email-logs`).
    - Check the `status` column: `"sent"`, `"failed"`, or `"sending"`.
    - If `"failed"`, inspect the `error` column for SMTP rejection messages.
 2. **Inspect Supabase `email_log` Table**:
@@ -325,8 +322,8 @@ Every in-app rate limit injects standard `Retry-After: <seconds>` headers into t
 | :--- | :--- | :--- | :--- |
 | `POST /api/auth/login` | 15 req/min | 60 sec | 5 consecutive bad credentials lock IP & identifier for 15 min (900s) |
 | `POST /api/students/request-password-reset` | 15 req/min | 60 sec | Returns 429 with remaining reset window seconds |
-| Public forms (`/api/leads/public`, `/api/admissions/*`) | 20 req/min | 60 sec | Throttles bots and spam admission submissions |
-| Webhooks (`/api/leads/webhook`, `/api/payments/bank-webhook`) | 120 req/min | 60 sec | High burst allowance for genuine partner syncs |
+| Public forms (`/api/leads/public`, `/api/admissions/*`, `/api/payment-requests/trials/book`, `/api/unsubscribe`) | 20 req/min | 60 sec | Throttles bots, trial spam, and form abuse (plus `authenticateJwt` on `/trials/book`) |
+| Webhooks (`/api/leads/webhook`, `/api/payments/bank-webhook`, `/api/payments/stripe-webhook`) | 120 req/min | 60 sec | High burst allowance for genuine partner syncs |
 | Public Health Check (`/api/health`) | Unrestricted | N/A | Cached 30s in-memory; 0 DB queries during TTL |
 
 ### 5.2. Edge / CDN Layer Equivalents (Cloudflare, AWS WAF, Nginx)

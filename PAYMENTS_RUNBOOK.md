@@ -19,9 +19,10 @@ TopGrade CRM operates a dual-channel payment architecture designed to maximize p
    - Source of Truth: Only an authorized administrator verifying transaction credits on official bank statements (via CSV import or verified mobile app entry) can credit student ledger hours.
    - Non-Refundable: Zelle orders can never be refunded through the software platform.
 
-3. **Master Toggles in Institute Settings**:
-   - Admins can independently toggle `card_enabled` and `zelle_enabled` on or off in **Settings > Institute**.
-   - If both methods are toggled off, parents see: *"Online payment is not available yet. Please contact the institute administration."*
+3. **Master Environment Gate & Institute Toggles**:
+   - Server-side `PAYMENTS_ENABLED=true` environment variable must be set on the backend host (defaults to `false` "Payments on Hold" in `payments.ts`, causing `/api/payments/methods` to return empty methods and `"Online payment is not available yet"` regardless of DB toggles).
+   - Once `PAYMENTS_ENABLED=true`, admins can independently toggle `card_enabled` and `zelle_enabled` in **Settings > Payments**.
+   - If both methods are toggled off (or `PAYMENTS_ENABLED` is not `true`), parents see: *"Online payment is not available yet. Please contact the institute."*
 
 ---
 
@@ -46,7 +47,7 @@ In the [Stripe Dashboard](https://dashboard.stripe.com):
 
 ### Step 2.3: Configuring the Webhook Endpoint
 1. Go to **Developers** > **Webhooks** > click **Add an endpoint**.
-2. Endpoint URL: `https://your-domain.com/api/payments/stripe-webhook`
+2. Endpoint URL: `https://api.yourdomain.com/api/payments/stripe-webhook` *(the backend Express server host, NOT the static frontend domain)*
    *(For local testing with the Stripe CLI: `stripe listen --forward-to localhost:5000/api/payments/stripe-webhook`)*
 3. Select the specific events to listen for:
    - `checkout.session.completed`
@@ -66,6 +67,9 @@ In the [Stripe Dashboard](https://dashboard.stripe.com):
 Configure the following environment variables on your server host:
 
 ```env
+# Master Payments Gate (defaults false / on-hold unless explicitly "true")
+PAYMENTS_ENABLED=true
+
 # Stripe Payment Configuration
 STRIPE_SECRET_KEY=sk_test_...       # Or sk_live_... for production
 STRIPE_WEBHOOK_SECRET=whsec_...     # Webhook HMAC signing secret
@@ -91,7 +95,7 @@ To transition payments from staging/testing to live parents:
 1. **Activate Your Account**: Complete all verification tasks in Stripe Dashboard > Settings > Public Details & Bank Accounts.
 2. **Configure Live Webhook**:
    - Switch Stripe Dashboard toggle to **Live**.
-   - Create the live webhook endpoint pointing to your production domain: `https://app.topgradeacademy.com/api/payments/stripe-webhook`.
+   - Create the live webhook endpoint pointing to your production **backend** domain: `https://api.topgradeacademy.com/api/payments/stripe-webhook`.
    - Select the 6 required events (names only: `checkout.session.completed`, `checkout.session.expired`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `charge.refunded`, `charge.dispute.created`).
    - Copy the live `whsec_...` secret.
 3. **Set Production Environment Variables**:
