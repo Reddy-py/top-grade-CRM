@@ -142,6 +142,7 @@ app.post("/api/admissions/inquiry", PUBLIC_FORM_LIMIT);
 app.post("/api/admissions/register", PUBLIC_FORM_LIMIT);
 app.post("/api/payments/bank-webhook", WEBHOOK_LIMIT);
 app.post("/api/payments/stripe-webhook", WEBHOOK_LIMIT);
+app.post("/api/payment-requests/trials/book", PUBLIC_FORM_LIMIT);
 app.use("/api/unsubscribe", PUBLIC_FORM_LIMIT, unsubscribeRouter);
 
 app.use("/api/students", routeGuard("students", [
@@ -155,7 +156,11 @@ app.use("/api/teachers", routeGuard("teachers", [
   { method: "PUT", path: /^\/(edit\/)?[^/]+\/?$/, permission: "teachers.view" },
   { method: "POST", path: /^\/(respond-course\/[^/]+|onboarding-waiver)\/?$/, permission: "dashboard.view" },
 ]));
-app.use("/api/courses", routeGuard("courses"));
+app.use("/api/courses", routeGuard("courses", [
+  { method: "GET", path: /^\/registration-requests\/[^/]+\/email-action\/?$/, permission: "PUBLIC" },
+  { method: "GET", path: /^\/registration-requests\/?$/, permission: "courses.view" },
+  { method: "POST", path: /^\/[^/]+\/register-request\/?$/, permission: "courses.view" },
+]));
 app.use(["/api/schedules", "/api/schedule"], routeGuard("classes", [
   { method: "GET", path: /^\/existing-courses\/?$/, permission: "classes.create" },
   { method: "GET", path: /^\/teacher\/[^/]+\/roster\/?$/, permission: "attendance.create" },
@@ -189,6 +194,8 @@ app.use("/api/session-qr", routeGuard("attendance", [
 app.use("/api/enrollments", routeGuard("students.create", [
   { method: "GET", path: /^\/student\/[^/]+\/?$/, permission: "students.view" },
   { method: "POST", path: /^\/quote\/?$/, permission: "students.view" },
+  { method: "POST", path: /^\/(join-request|course-request)\/?$/, permission: "courses.view" },
+  { method: "GET", path: /^\/requests\/?$/, permission: "courses.view" },
   { method: "GET", path: /^\/?$/, permission: "students.view" },
 ]));
 app.use("/api/search", routeGuard("users.view"));
@@ -213,7 +220,10 @@ app.use("/api/locations", routeGuard("classes", [
   { method: "GET", path: /^\/[^/]+\/?$/, permission: "dashboard.view" },
 ]));
 app.use("/api/locations", locationsRouter);
-app.use("/api/course-packages", coursePackagesRouter);
+app.use("/api/course-packages", routeGuard("courses", [
+  { method: "GET", path: /^\/?$/, permission: "courses.view" },
+  { method: "GET", path: /^\/course\/[^/]+\/?$/, permission: "courses.view" },
+]), coursePackagesRouter);
 app.use("/api/tokens", routeGuard("payments.create", [
   { method: "GET", path: /^\/student\/[^/]+\/(balance|ledger)\/?$/, permission: "fees.view" },
   { method: "POST", path: /^\/purchase\/?$/, permission: "fees.pay" },
@@ -386,9 +396,14 @@ app.use("/api/monthly-notes", routeGuard("attendance.create"), monthlyNotesRoute
 app.use("/api/engagement", engagementRouter);
 app.use("/api/upsell", upsellRouter);
 app.use("/api/performance", performanceRouter);
-app.use("/api/parents", routeGuard("students.view"), parentsRouter);
-app.use("/api/fee-dues", feeDuesRouter);
-app.use("/api/payment-requests", paymentRequestsRouter);
+app.use("/api/parents", routeGuard("parents", [
+  { method: "GET", path: /^\/?$/, permission: "attendance.create" },
+]), parentsRouter);
+app.use("/api/fee-dues", routeGuard("payments.create", [
+  { method: "GET", path: /^\/?$/, permission: "fees.view" },
+  { method: "POST", path: /^\/[^/]+\/claim-zelle\/?$/, permission: "fees.pay" },
+]), feeDuesRouter);
+app.use("/api/payment-requests", authenticateJwt, paymentRequestsRouter);
 app.get("/api/crm-info", routeGuard("dashboard.view"), async (_req, res) => {
   const [
     { count: totalStudents },
@@ -435,7 +450,10 @@ app.get("/api/admin/environment-check", authenticateJwt, authorizePermission("se
 // Protected internal tick endpoint for external cron & outbox worker processing
 app.post("/api/internal/tick", async (req, res) => {
   const secret = (req.headers["x-internal-tick-secret"] as string) || (req.headers["authorization"]?.replace(/^Bearer\s+/i, ""));
-  const expected = process.env.INTERNAL_TICK_SECRET || "topgrade-internal-tick-secret";
+  const expected = (process.env.INTERNAL_TICK_SECRET || "").trim();
+  if (!expected) {
+    return res.status(503).json({ success: false, message: "Internal tick endpoint unavailable: INTERNAL_TICK_SECRET is not configured." });
+  }
   if (!secret || secret !== expected) {
     return res.status(401).json({ success: false, message: "Unauthorized internal tick request." });
   }

@@ -108,7 +108,7 @@ Verify migration success with the verification query in `RUN_ORDER.md`.
    SUPABASE_SERVICE_ROLE_KEY=eyJhbGciOi...
    GMAIL_USER=tglbiz101@gmail.com
    GMAIL_APP_PASSWORD=abcd efgh ijkl mnop
-   ADMIN_EMAIL=admin@topgrade.edu
+   ADMIN_EMAIL=tglbiz101@gmail.com
    INTERNAL_TICK_SECRET=<generate-32-char-random-secret>
    ALLOW_DEMO=false
    ALLOW_MOCK_PAYMENTS=false
