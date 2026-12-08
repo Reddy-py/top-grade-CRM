@@ -112,9 +112,12 @@ Verify migration success with the verification query in `RUN_ORDER.md`.
    GMAIL_USER=tglbiz101@gmail.com
    GMAIL_APP_PASSWORD=abcd efgh ijkl mnop
    ADMIN_EMAIL=admin@topgrade.edu
+   INTERNAL_TICK_SECRET=<generate-32-char-random-secret>
    ALLOW_DEMO=false
    ALLOW_MOCK_PAYMENTS=false
    ```
+   > [!IMPORTANT]
+   > **`INTERNAL_TICK_SECRET` is mandatory in production**: the backend calls `validateProductionEnvironment()` on startup and **refuses to boot (`exit 1`)** if `INTERNAL_TICK_SECRET` is missing or empty. Pass this value in the `x-internal-tick-secret` header (or `Authorization: Bearer ...`) when calling `POST /api/internal/tick`.
 6. Deploy and verify health: `curl -I https://api.topgradeacademy.com/api/health` returns `200 OK`.
 
 ### Step 4: Deploy Frontend Client
