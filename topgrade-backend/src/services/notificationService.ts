@@ -8,7 +8,6 @@ import { logEmail, statusFromDispatch } from "./emailLog.js";
 import { instituteToday } from "./instituteTime.js";
 import { isPlaceholderEmail, isRealEmail } from "../constants/domains.js";
 import { getPrimaryAdminEmail, getSmtpSenderEmail, isNonDeliverableAdminAlias } from "../config/adminConfig.js";
-export { emailFooter } from "./instituteSettingsService.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -16,7 +15,7 @@ const backendEnvPath = path.resolve(__dirname, "../../.env");
 dotenv.config({ path: backendEnvPath });
 dotenv.config();
 
-export interface NotificationPayload {
+interface NotificationPayload {
   escapeMessage?: boolean;
   recipients: Array<{
     role: "STUDENT" | "PARENT" | "TEACHER" | "ADMIN";
@@ -37,7 +36,7 @@ export interface NotificationPayload {
   }> | undefined;
 }
 
-export function htmlToPlainText(html: string): string {
+function htmlToPlainText(html: string): string {
   return html
     .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, "")
     .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, "")
@@ -539,53 +538,6 @@ export async function sendMonthlyAttendanceSummaryEmail(params: {
     result.failures.join("; ") || undefined,
     message
   );
-
-  return result.success;
-}
-
-/**
- * Node 8: Payment Confirmation Receipt Email to Parents
- */
-export async function sendPaymentConfirmationReceiptEmail(params: {
-  parentEmail: string;
-  parentName?: string;
-  studentName: string;
-  courseName: string;
-  tokensPurchased: number;
-  tokensRemaining: number;
-  amountUsd: number;
-  paymentMethod: string;
-  transactionId: string;
-  receiptDate?: string;
-}): Promise<boolean> {
-  const subject = `🧾 Payment Receipt: ${params.tokensPurchased} Class Hours Credited for ${params.studentName}`;
-  const nowStr = params.receiptDate || new Date().toLocaleString("en-US", { timeZone: "America/New_York" });
-
-  const message = `Dear ${params.parentName || "Parent"},\n\n` +
-    `Thank you for your payment! We have successfully credited ${params.tokensPurchased} Class Hour${params.tokensPurchased > 1 ? "s" : ""} to ${params.studentName}'s account for ${params.courseName}.\n\n` +
-    `• Student: ${params.studentName}\n` +
-    `• Course: ${params.courseName}\n` +
-    `• Hours Credited: +${params.tokensPurchased} Hour${params.tokensPurchased > 1 ? "s" : ""}\n` +
-    `• Available Balance: ${params.tokensRemaining} Class Hours\n` +
-    `• Amount Paid: $${params.amountUsd.toFixed(2)} USD\n` +
-    `• Payment Channel: ${params.paymentMethod}\n` +
-    `• Transaction / Reference ID: ${params.transactionId}\n` +
-    `• Timestamp: ${nowStr}\n\n` +
-    `Class Hour Consumption Policy: Each time ${params.studentName} is marked PRESENT during roll call, 1 hour is deducted. An automated low-quota alert will notify you when the hour balance falls to 2 or fewer hours.\n\n` +
-    `Warm regards,\nTop Grade Learning Accounts Division\n${getPrimaryAdminEmail()}`;
-
-  const result = await dispatchMultiChannelNotification({
-    eventType: "PAYMENT_COMPLETED",
-    subject,
-    message,
-    recipients: [
-      {
-        role: "PARENT",
-        email: params.parentEmail,
-        name: params.parentName || `Parent of ${params.studentName}`
-      }
-    ]
-  });
 
   return result.success;
 }

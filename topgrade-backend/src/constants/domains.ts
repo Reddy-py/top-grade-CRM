@@ -12,7 +12,7 @@
 
 export const PLACEHOLDER_DOMAIN = "placeholder.invalid";
 
-export const KNOWN_PLACEHOLDER_DOMAINS = [
+const KNOWN_PLACEHOLDER_DOMAINS = [
   PLACEHOLDER_DOMAIN,
   "placeholder.example.com",
   "topgrade.edu" // legacy placeholder domain
@@ -41,17 +41,13 @@ export function isRealEmail(email: unknown): boolean {
   return !isPlaceholderEmail(clean);
 }
 
-export function realEmailOrNull(email: unknown): string | null {
-  return isRealEmail(email) ? String(email).trim().toLowerCase() : null;
-}
-
 export function displayEmail(email: unknown): string {
   if (!email || typeof email !== "string") return "";
   const clean = email.trim();
   return isPlaceholderEmail(clean) ? "" : clean;
 }
 
-export function slugifyName(name: string): string {
+function slugifyName(name: string): string {
   const slug = name
     .toLowerCase()
     .trim()

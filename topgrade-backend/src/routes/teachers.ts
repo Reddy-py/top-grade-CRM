@@ -161,8 +161,9 @@ export const createTeacherHandler = async (req: express.Request, res: express.Re
       .single();
 
     if (tUpsertErr) {
-      console.warn("Supabase teacher upsert error:", tUpsertErr.message);
-    } else if (inserted) {
+      throw new Error(`Failed to persist teacher record: ${tUpsertErr.message}`);
+    }
+    if (inserted) {
       savedTeacher = inserted;
     }
   } catch (error: any) {
@@ -237,7 +238,7 @@ export const createTeacherHandler = async (req: express.Request, res: express.Re
  * POST /api/teachers/:id/reset-password
  * Admin generates new unique temporary password for a faculty teacher.
  */
-export const adminResetTeacherPasswordHandler = async (req: AuthenticatedRequest, res: express.Response) => {
+const adminResetTeacherPasswordHandler = async (req: AuthenticatedRequest, res: express.Response) => {
   try {
     const teacherId = String(Array.isArray(req.params.id) ? req.params.id[0] : req.params.id || req.body?.id || req.body?.email);
     if (!teacherId) {
@@ -319,16 +320,16 @@ export const updateTeacherHandler = async (req: express.Request, res: express.Re
     }
     const { data: sbTeacher } = await sbQuery.maybeSingle();
     if (sbTeacher) {
-      currentTeacher = sbTeacher;
+      currentTeacher = { ...sbTeacher };
     } else {
       const targetEmail = t.email || loggedInUser?.email;
       if (targetEmail) {
         const { data: sbByEmail } = await supabaseAdmin.from("teachers").select("*").eq("email", targetEmail).maybeSingle();
-        if (sbByEmail) currentTeacher = sbByEmail;
+        if (sbByEmail) currentTeacher = { ...sbByEmail };
       }
       if (!currentTeacher && loggedInUser?.id) {
         const { data: sbByUid } = await supabaseAdmin.from("teachers").select("*").eq("user_id", loggedInUser.id).maybeSingle();
-        if (sbByUid) currentTeacher = sbByUid;
+        if (sbByUid) currentTeacher = { ...sbByUid };
       }
     }
   } catch (sbErr) {
@@ -412,7 +413,23 @@ export const updateTeacherHandler = async (req: express.Request, res: express.Re
     payload: updateRow
   });
 
-  // Requirement 3 / Event Rule #2: Every time any teacher field is updated, send email to Teacher (if real) and Admin with skip logging
+  await notifyTeacherUpdated(currentTeacher, updatedTeacher, teacherId);
+
+  res.status(200).json({
+    success: true,
+    message: `Teacher '${updatedTeacher?.name || teacherId}' updated successfully!`,
+    data: updatedTeacher
+  });
+};
+
+/**
+ * Diffs changed teacher fields and sends TEACHER_UPDATED emails to Teacher (if real email) and Admin.
+ */
+async function notifyTeacherUpdated(
+  beforeTeacher: Record<string, any> | null,
+  afterTeacher: Record<string, any>,
+  teacherKey: string
+): Promise<{ changedFields: string[]; skippedRecipients: Array<{ role: string; name?: string; email?: string; reason: string }> }> {
   const teacherFields: Array<{ label: string; key: string }> = [
     { label: "Full Name", key: "name" },
     { label: "Email Address", key: "email" },
@@ -440,68 +457,87 @@ export const updateTeacherHandler = async (req: express.Request, res: express.Re
 
   const changes: Array<{ label: string; before: string; after: string }> = [];
   for (const f of teacherFields) {
-    const b = stringifyTeacherVal(currentTeacher?.[f.key]);
-    const a = stringifyTeacherVal(updatedTeacher?.[f.key]);
+    const b = stringifyTeacherVal(beforeTeacher?.[f.key]);
+    const a = stringifyTeacherVal(afterTeacher?.[f.key]);
     if (b.toLowerCase() !== a.toLowerCase() && (b || a)) {
       changes.push({ label: f.label, before: b || "(empty)", after: a || "(empty)" });
     }
   }
 
-  if (changes.length > 0) {
-    const today = instituteToday();
-    const adminEmail = getPrimaryAdminEmail();
-    const teacherName = updatedTeacher.name || currentTeacher?.name || "Faculty Member";
-    const teacherEmail = updatedTeacher.email || currentTeacher?.email;
-    const skippedRecipients: Array<{ role: string; name?: string; email?: string; reason: string }> = [];
-
-    const listHtml = `
-      <ul style="margin:8px 0;padding-left:20px;line-height:1.6;">
-        ${changes.map(c => `<li><strong>${c.label}:</strong> <span style="text-decoration:line-through;color:#94a3b8;">${c.before}</span> &rarr; <span style="color:#004ac6;font-weight:600;">${c.after}</span></li>`).join("")}
-      </ul>
-    `;
-    const message = `Faculty profile for <strong>${teacherName}</strong> was updated on ${today}.<br><br><strong>Changes recorded:</strong><br>${listHtml}<br>If you did not request or expect these changes, please review the faculty directory in the portal.`;
-    const subject = `Faculty Profile Updated: ${teacherName}`;
-
-    // 1. Dispatch to Teacher (skip + log if missing/placeholder)
-    if (teacherEmail && isRealEmail(teacherEmail)) {
-      void dispatchMultiChannelNotification({
-        eventType: "TEACHER_ASSIGNMENT",
-        subject,
-        message,
-        recipients: [{ role: "TEACHER", email: teacherEmail, name: teacherName, phone: updatedTeacher.phone || "" }]
-      }).then(res => {
-        void logEmail("TEACHER_UPDATED", teacherId, today, [teacherEmail], subject, statusFromDispatch(res), res.failures.join("; ") || undefined, message, { changedFields: changes.map(c => c.label) });
-      }).catch(err => console.warn("Notice dispatching teacher update email:", err?.message));
-    } else {
-      skippedRecipients.push({ role: "TEACHER", name: teacherName, email: teacherEmail || "", reason: "No real teacher email on file" });
-    }
-
-    // 2. Dispatch to Admin
-    if (adminEmail && isRealEmail(adminEmail)) {
-      void dispatchMultiChannelNotification({
-        eventType: "TEACHER_ASSIGNMENT",
-        subject: `[ADMIN ALERT] ${subject}`,
-        message: `Administrator Copy:<br><br>${message}`,
-        recipients: [{ role: "ADMIN", email: adminEmail, name: "Administrator", phone: "" }]
-      }).then(res => {
-        void logEmail("TEACHER_UPDATED", teacherId, today, [adminEmail], `[ADMIN ALERT] ${subject}`, statusFromDispatch(res), res.failures.join("; ") || undefined, message, { ...(skippedRecipients.length > 0 ? { skippedRecipients } : {}), changedFields: changes.map(c => c.label) });
-      }).catch(err => console.warn("Notice dispatching admin teacher update email:", err?.message));
-    }
+  if (changes.length === 0) {
+    return { changedFields: [], skippedRecipients: [] };
   }
 
-  res.status(200).json({
-    success: true,
-    message: `Teacher '${updatedTeacher?.name || teacherId}' updated successfully!`,
-    data: updatedTeacher
-  });
-};
+  const today = instituteToday();
+  const adminEmail = getPrimaryAdminEmail();
+  const teacherName = afterTeacher.name || beforeTeacher?.name || "Faculty Member";
+  const teacherEmail = afterTeacher.email || beforeTeacher?.email;
+  const skippedRecipients: Array<{ role: string; name?: string; email?: string; reason: string }> = [];
+
+  const listHtml = `
+    <ul style="margin:8px 0;padding-left:20px;line-height:1.6;">
+      ${changes.map(c => `<li><strong>${c.label}:</strong> <span style="text-decoration:line-through;color:#94a3b8;">${c.before}</span> &rarr; <span style="color:#004ac6;font-weight:600;">${c.after}</span></li>`).join("")}
+    </ul>
+  `;
+  const message = `Faculty profile for <strong>${teacherName}</strong> was updated on ${today}.<br><br><strong>Changes recorded:</strong><br>${listHtml}<br>If you did not request or expect these changes, please review the faculty directory in the portal.`;
+  const subject = `Faculty Profile Updated: ${teacherName}`;
+
+  const recipients: Array<{ role: "TEACHER" | "ADMIN"; email: string; name: string; phone: string }> = [];
+  if (teacherEmail && isRealEmail(teacherEmail)) {
+    recipients.push({ role: "TEACHER", email: teacherEmail, name: teacherName, phone: afterTeacher.phone || "" });
+  } else {
+    skippedRecipients.push({ role: "TEACHER", name: teacherName, email: teacherEmail || "", reason: "No real teacher email on file" });
+  }
+
+  if (adminEmail && isRealEmail(adminEmail) && String(adminEmail).toLowerCase() !== String(teacherEmail || "").toLowerCase()) {
+    recipients.push({ role: "ADMIN", email: adminEmail, name: "Administrator", phone: "" });
+  }
+
+  try {
+    const dispatchRes = await dispatchMultiChannelNotification({
+      eventType: "TEACHER_ASSIGNMENT",
+      subject,
+      message,
+      recipients
+    });
+    if (dispatchRes.skippedRecipients) {
+      skippedRecipients.push(...dispatchRes.skippedRecipients);
+    }
+    await logEmail(
+      "TEACHER_UPDATED",
+      teacherKey,
+      today,
+      recipients.map(r => r.email),
+      subject,
+      statusFromDispatch(dispatchRes),
+      dispatchRes.failures.join("; ") || undefined,
+      message,
+      { skippedRecipients, changedFields: changes.map(c => c.label) }
+    );
+  } catch (err: any) {
+    console.warn("Notice dispatching teacher update email:", err?.message);
+    await logEmail(
+      "TEACHER_UPDATED",
+      teacherKey,
+      today,
+      recipients.map(r => r.email),
+      subject,
+      "failed",
+      err?.message,
+      message,
+      { skippedRecipients, changedFields: changes.map(c => c.label) }
+    ).catch(() => undefined);
+  }
+
+  return { changedFields: changes.map(c => c.label), skippedRecipients };
+}
 
 router.put("/edit/:id", updateTeacherHandler);
 router.put("/:id", updateTeacherHandler);
 
-// DELETE: Delete faculty teacher profile
+// DELETE: Archive faculty teacher profile & reopen assigned slots server-side
 export const deleteTeacherHandler = async (req: express.Request, res: express.Response) => {
-  const teacherId = String(req.params.id);
+  const teacherId = String(req.params.id || "").trim();
   if (!teacherId) {
     return res.status(400).json({ success: false, message: "Teacher ID is required." });
   }
@@ -511,37 +547,56 @@ export const deleteTeacherHandler = async (req: express.Request, res: express.Re
 
   let targetTeacher: any = null;
   try {
-    const { data: target } = await supabaseAdmin
-      .from("teachers")
-      .select("*")
-      .or(`id.eq.${teacherId},teacher_id_code.eq.${teacherId}`)
-      .maybeSingle();
+    if (isUUID(teacherId)) {
+      const { data, error } = await supabaseAdmin.from("teachers").select("*").eq("id", teacherId).maybeSingle();
+      if (error) throw new Error(error.message);
+      targetTeacher = data;
+    }
+    if (!targetTeacher) {
+      const { data, error } = await supabaseAdmin.from("teachers").select("*").eq("teacher_id_code", teacherId).maybeSingle();
+      if (error) throw new Error(error.message);
+      targetTeacher = data;
+    }
 
-    targetTeacher = target;
+    if (!targetTeacher) {
+      return res.status(404).json({ success: false, message: `Teacher '${teacherId}' not found.` });
+    }
 
-    const realTeacherId = targetTeacher?.id || (isUUID(teacherId) ? teacherId : null);
+    const realTeacherId = targetTeacher.id || (isUUID(teacherId) ? teacherId : null);
+
+    // Server-side schedule clearing: reopen slots taught by this teacher before archiving
     if (realTeacherId) {
-      try {
-        await supabaseAdmin.from("schedules").update({ teacher_id: null, teacher_name: null, open_for_teachers: true }).eq("teacher_id", realTeacherId);
-        await supabaseAdmin.from("teacher_slot_claims").delete().eq("teacher_id", realTeacherId);
-      } catch (unlinkErr: any) {
-        console.warn("Notice unlinking teacher from slots:", unlinkErr?.message);
-      }
+      const { error: schedIdErr } = await supabaseAdmin
+        .from("schedules")
+        .update({ teacher_id: null, teacher_name: null, open_for_teachers: true })
+        .eq("teacher_id", realTeacherId);
+      if (schedIdErr) throw new Error(`Failed to reopen teacher schedules: ${schedIdErr.message}`);
+
+      await supabaseAdmin.from("teacher_slot_claims").delete().eq("teacher_id", realTeacherId);
     }
-    if (targetTeacher?.name) {
-      try {
-        await supabaseAdmin.from("schedules").update({ teacher_id: null, teacher_name: null, open_for_teachers: true }).eq("teacher_name", targetTeacher.name);
-      } catch {}
+    if (targetTeacher.teacher_id_code && targetTeacher.teacher_id_code !== realTeacherId) {
+      const { error: schedCodeErr } = await supabaseAdmin
+        .from("schedules")
+        .update({ teacher_id: null, teacher_name: null, open_for_teachers: true })
+        .eq("teacher_id", targetTeacher.teacher_id_code);
+      if (schedCodeErr) throw new Error(`Failed to reopen teacher code schedules: ${schedCodeErr.message}`);
+    }
+    if (targetTeacher.name) {
+      const { error: schedNameErr } = await supabaseAdmin
+        .from("schedules")
+        .update({ teacher_id: null, teacher_name: null, open_for_teachers: true })
+        .eq("teacher_name", targetTeacher.name);
+      if (schedNameErr) throw new Error(`Failed to reopen named teacher schedules: ${schedNameErr.message}`);
     }
 
-    // TASK 19 Part B: Teachers are ARCHIVED (never erased); their open slots become open for teachers and their claims are removed, with an email to admin
-    if (realTeacherId) {
-      await supabaseAdmin.from("teachers").update({ status: "Archived", is_active: false, updated_at: new Date().toISOString() }).eq("id", realTeacherId);
-    } else {
-      await supabaseAdmin.from("teachers").update({ status: "Archived", is_active: false, updated_at: new Date().toISOString() }).eq("teacher_id_code", teacherId);
-    }
+    // TASK 19 Part B: Teachers are ARCHIVED (never erased); slots reopened with an email to admin
+    const archivePatch = { status: "Archived", is_active: false, updated_at: new Date().toISOString() };
+    const { error: archErr } = realTeacherId
+      ? await supabaseAdmin.from("teachers").update(archivePatch).eq("id", realTeacherId)
+      : await supabaseAdmin.from("teachers").update(archivePatch).eq("teacher_id_code", teacherId);
+    if (archErr) throw new Error(`Failed to archive teacher: ${archErr.message}`);
 
-    if (targetTeacher?.email) {
+    if (targetTeacher.email) {
       await supabaseAdmin.from("profiles").update({ is_active: false }).eq("email", targetTeacher.email);
     }
 
@@ -555,29 +610,33 @@ export const deleteTeacherHandler = async (req: express.Request, res: express.Re
           name: "Administrator"
         }
       ],
-      subject: `Teacher Archived: ${targetTeacher?.name || teacherId}`,
-      message: `Teacher ${targetTeacher?.name || teacherId} has been archived. Their open slots have been made available for other teachers to claim.`
+      subject: `Teacher Archived: ${targetTeacher.name || teacherId}`,
+      message: `Teacher ${targetTeacher.name || teacherId} has been archived. Their open slots have been made available for other teachers to claim.`
     });
   } catch (err: any) {
-    console.warn("Supabase teacher archive notice:", err?.message);
+    console.warn("Supabase teacher archive error:", err?.message);
+    return res.status(500).json({
+      success: false,
+      message: err?.message || "Failed to archive teacher and reopen assigned schedules."
+    });
   }
 
   void recordDomainEvent({
     type: "teacher.archived",
     entity: "teachers",
-    entity_id: targetTeacher?.id || teacherId,
+    entity_id: targetTeacher.id || teacherId,
     payload: {
-      teacher_id: targetTeacher?.id || teacherId,
-      teacher_id_code: targetTeacher?.teacher_id_code,
-      name: targetTeacher?.name || teacherId,
+      teacher_id: targetTeacher.id || teacherId,
+      teacher_id_code: targetTeacher.teacher_id_code,
+      name: targetTeacher.name || teacherId,
       actor: (req as any).user?.email || "Admin"
     }
   });
 
-  res.status(200).json({
+  return res.status(200).json({
     success: true,
     archived: true,
-    message: `Teacher '${targetTeacher?.name || teacherId}' archived successfully. Assigned slots reopened.`,
+    message: `Teacher '${targetTeacher.name || teacherId}' archived successfully. Assigned slots reopened.`,
     data: targetTeacher
   });
 };
@@ -976,14 +1035,40 @@ router.get("/:id/history", async (req, res): Promise<any> => {
 // PUT: Update Teacher Working Days & Shift Availability
 router.put("/:id/availability", async (req, res): Promise<any> => {
   try {
-    const { id } = req.params;
+    const id = String(Array.isArray(req.params.id) ? req.params.id[0] : req.params.id || "");
     if (!(await teacherSelfOrAdmin(req, res, id))) return;
     const { availabilityDays, availabilitySlots } = req.body;
 
-    await supabaseAdmin.from("teachers").update({
+    const { data: beforeTeacher } = await supabaseAdmin
+      .from("teachers")
+      .select("*")
+      .or(`id.eq.${id},teacher_id_code.eq.${id}`)
+      .maybeSingle();
+
+    const { data: afterRow } = await supabaseAdmin
+      .from("teachers")
+      .update({
+        availability_days: availabilityDays,
+        availability_slots: availabilitySlots,
+        updated_at: new Date().toISOString()
+      })
+      .or(`id.eq.${id},teacher_id_code.eq.${id}`)
+      .select("*")
+      .maybeSingle();
+
+    const effectiveAfter = afterRow || {
+      ...(beforeTeacher || { id }),
       availability_days: availabilityDays,
       availability_slots: availabilitySlots
-    }).or(`id.eq.${id},teacher_id_code.eq.${id}`);
+    };
+
+    await notifyTeacherUpdated(beforeTeacher || null, effectiveAfter, id);
+    void recordDomainEvent({
+      type: "teacher.updated",
+      entity: "teachers",
+      entity_id: effectiveAfter.id || id,
+      payload: { availability_days: availabilityDays, availability_slots: availabilitySlots }
+    });
 
     return res.status(200).json({
       success: true,

@@ -16,7 +16,7 @@ import { inMemoryLowHoursCrossings } from "./lowHoursAutomationService.js";
 import { dispatchMultiChannelNotification } from "./notificationService.js";
 import { isRealEmail } from "../constants/domains.js";
 
-export interface TrialBookingRecord {
+interface TrialBookingRecord {
   id: string;
   scheduleId: string;
   courseId: string;
@@ -35,7 +35,7 @@ export interface TrialBookingRecord {
   updatedAt: string;
 }
 
-export interface WaitlistEntryRecord {
+interface WaitlistEntryRecord {
   id: string;
   scheduleId: string;
   studentId: string;
@@ -232,9 +232,9 @@ export async function joinWaitlistService(params: {
 
 /**
  * Promotes the next waiter when a seat frees up.
- * Offers seat with a 24-hour accept link.
+ * Offers seat with a 24-hour accept link. (Stub retained for future waitlist rollout.)
  */
-export async function promoteNextWaitlistEntryService(scheduleId: string): Promise<WaitlistEntryRecord | null> {
+async function promoteNextWaitlistEntryService(scheduleId: string): Promise<WaitlistEntryRecord | null> {
   const settings = getCachedInstituteSettings();
   const enabled = isAutomationEnabled("waitlist", settings);
 

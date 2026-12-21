@@ -31,13 +31,13 @@ export interface ClassSessionQRRecord {
   createdAt: string;
 }
 
-export interface StudentSelfScanInput {
+interface StudentSelfScanInput {
   studentId: string;
   qrToken: string;
   customScanTimeIso?: string | undefined;
 }
 
-export interface TeacherSessionSubmitInput {
+interface TeacherSessionSubmitInput {
   classSessionId: string;
   teacherId?: string | undefined;
   date?: string | undefined;
@@ -52,13 +52,6 @@ export interface TeacherSessionSubmitInput {
 }
 
 export const classSessionQrStore: ClassSessionQRRecord[] = [];
-
-/**
- * Removes placeholder compatibility helpers (no dummy attendance generation)
- */
-export function autoGenerateAttendanceSessionsForCourse(_course: any) {
-  // Deliberately no-op: Attendance classes are strictly backed by real schedule slots
-}
 
 export function removeAttendanceSessionsForCourse(_courseId: string) {
   // Deliberately no-op

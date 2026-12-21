@@ -1,6 +1,6 @@
 import { supabaseAdmin } from "../supabase.js";
 
-export interface LocationRecord {
+interface LocationRecord {
   id: string;
   name: string;
   type: "CENTER" | "SCHOOL";
@@ -9,7 +9,7 @@ export interface LocationRecord {
   updated_at?: string;
 }
 
-export const DEFAULT_LOCATIONS: LocationRecord[] = [
+const DEFAULT_LOCATIONS: LocationRecord[] = [
   {
     id: "loc-center-main",
     name: "Main Academic Center",
@@ -184,10 +184,4 @@ export async function deleteLocation(id: string): Promise<boolean> {
 
   inMemoryLocations = inMemoryLocations.filter(l => l.id !== existing.id);
   return true;
-}
-
-// Reset cache helper for tests
-export function resetLocationsForTesting(): void {
-  inMemoryLocations = [...DEFAULT_LOCATIONS];
-  lastLocationsSync = 0;
 }
