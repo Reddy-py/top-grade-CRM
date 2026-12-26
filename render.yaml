@@ -14,6 +14,12 @@ services:
         value: 5000
       - key: SIMULATE_EMAILS
         value: "false" # Production must dispatch real emails; set to "true" only for isolated dry-run testing
+      - key: PAYMENTS_ENABLED
+        value: "false" # Enable only after live Zelle schema migration is applied and verified
+      - key: ENABLE_BANK_CSV_IMPORT
+        value: "false" # Keep false until bank_transactions table is applied and tested
+      - key: BANK_WEBHOOK_SECRET
+        sync: false # Optional secret for future bank feed webhook (leave header unset to keep 503 fail-closed)
       - key: INTERNAL_TICK_SECRET
         sync: false # Set a strong random secret in Render dashboard for POST /api/internal/tick
       - key: BREVO_API_KEY
