@@ -16,10 +16,18 @@ services:
         value: "false" # Production must dispatch real emails; set to "true" only for isolated dry-run testing
       - key: INTERNAL_TICK_SECRET
         sync: false # Set a strong random secret in Render dashboard for POST /api/internal/tick
+      - key: BREVO_API_KEY
+        sync: false # Set Brevo Transactional Email API key in Render dashboard
+      - key: BREVO_SENDER_EMAIL
+        sync: false # Set Brevo-verified sender email in Render dashboard
+      - key: BREVO_SENDER_NAME
+        value: TOPGRADE
+      - key: EMAIL_SAFE_TEST_RECIPIENT
+        sync: false # Optional: set during controlled live testing so all mail redirects to one inbox
       - key: GMAIL_USER
-        sync: false # Set sender Gmail account in Render dashboard
+        sync: false # Legacy (kept for compatibility; runtime email uses Brevo API)
       - key: GMAIL_APP_PASSWORD
-        sync: false # Set Gmail app password in Render dashboard
+        sync: false # Legacy (kept for compatibility; runtime email uses Brevo API)
       - key: FRONTEND_URL
         value: https://topgrade-vert.vercel.app
       - key: CORS_ORIGIN
